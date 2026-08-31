@@ -31,12 +31,6 @@ public final class EmailContentNormalizer {
             "by", "if", "when", "then", "also", "getting", "get", "got", "while", "there", "here", "just"
     );
 
-    /** Words carrying strong same-incident signal on their own (failure vocabulary + error codes). */
-    private static final Set<String> STRONG_SIGNAL_WORDS = Set.of(
-            "error", "fail", "crash", "timeout", "exception", "down", "outage", "unavailable",
-            "broken", "denied", "unauthorized", "reject", "corrupt"
-    );
-
     /** Lowercases, strips a leading Re:/Fwd:/Fw: prefix, strips punctuation, collapses whitespace. */
     public static String normalize(String text) {
         if (text == null) {
@@ -94,14 +88,6 @@ public final class EmailContentNormalizer {
             }
         }
         return ids;
-    }
-
-    /** True for a token that is itself strong same-incident evidence (an error code or failure word). */
-    public static boolean isStrongSignal(String token) {
-        if (token.length() >= 3 && token.chars().allMatch(Character::isDigit)) {
-            return true;
-        }
-        return STRONG_SIGNAL_WORDS.contains(token);
     }
 
     // Deliberately crude (suffix-stripping only, no dictionary) - just enough to fold common

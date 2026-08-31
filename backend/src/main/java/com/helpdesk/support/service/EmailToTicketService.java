@@ -11,15 +11,19 @@ import com.helpdesk.support.repository.ProcessedInboundEmailRepository;
 import com.helpdesk.support.repository.TicketRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Turns inbound support emails into tickets/comments. Never touches Microsoft Graph directly -
@@ -68,6 +72,7 @@ public class EmailToTicketService {
     private final TicketAttachmentService ticketAttachmentService;
     private final EmailSummaryService emailSummaryService;
     private final TicketCorrelationService ticketCorrelationService;
+    private final Set<String> sharedSenderAddresses;
 
     public EmailToTicketService(InboundEmailService inboundEmailService,
                                  TicketRepository ticketRepository,
@@ -76,7 +81,9 @@ public class EmailToTicketService {
                                  TicketService ticketService,
                                  TicketAttachmentService ticketAttachmentService,
                                  EmailSummaryService emailSummaryService,
-                                 TicketCorrelationService ticketCorrelationService) {
+                                 TicketCorrelationService ticketCorrelationService,
+                                 @Value("${app.mail.shared-sender-addresses:messaging-digest-noreply@linkedin.com}")
+                                 String sharedSenderAddressesRaw) {
         this.inboundEmailService = inboundEmailService;
         this.ticketRepository = ticketRepository;
         this.userService = userService;
@@ -85,6 +92,11 @@ public class EmailToTicketService {
         this.ticketAttachmentService = ticketAttachmentService;
         this.emailSummaryService = emailSummaryService;
         this.ticketCorrelationService = ticketCorrelationService;
+        this.sharedSenderAddresses = Arrays.stream(sharedSenderAddressesRaw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .map(s -> s.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /**
@@ -178,6 +190,7 @@ public class EmailToTicketService {
 
         Ticket targetTicket = findTargetTicket(message, fromEmail);
         User customer = userService.findOrCreateCustomer(fromEmail, message.fromName());
+        String senderDisplayName = resolveSenderDisplayName(fromEmail, message.fromName());
 
         Ticket ticket;
         if (targetTicket != null) {
@@ -185,7 +198,8 @@ public class EmailToTicketService {
             // findTargetTicket. Always a reply on the same ticket; correlation is never consulted.
             ticket = targetTicket;
             String content = blankToPlaceholder(message.body(), "(no message body)");
-            ticketService.recordInboundEmailMessage(ticket.getId(), customer, content, providerMessageId, message.conversationId());
+            ticketService.recordInboundEmailMessage(ticket.getId(), customer, content, providerMessageId,
+                    message.conversationId(), senderDisplayName);
         } else {
             // SCENARIO B (different/no thread) - this message would otherwise become a brand-new
             // ticket. Clean+summarize first (both for the ticket's own description and so
@@ -201,14 +215,14 @@ public class EmailToTicketService {
 
             if (correlation.matchType() == CorrelationMatchType.SAME_BUSINESS_ISSUE) {
                 ticket = ticketService.linkAdditionalReporter(correlation.matchedTicketId(), customer, rawBody,
-                        providerMessageId, message.conversationId());
+                        providerMessageId, message.conversationId(), senderDisplayName);
                 log.info("Inbound email from {} correlated to existing ticket {} (confidence {}) - linked instead of creating a new ticket",
                         fromEmail, ticket.getTicketNumber(), correlation.confidence());
             } else {
                 Long possibleDuplicateOfTicketId = correlation.matchType() == CorrelationMatchType.POSSIBLE_DUPLICATE
                         ? correlation.matchedTicketId() : null;
                 ticket = ticketService.createTicketFromEmail(customer, subject, summary, rawBody, providerMessageId,
-                        message.conversationId(), possibleDuplicateOfTicketId);
+                        message.conversationId(), possibleDuplicateOfTicketId, senderDisplayName);
             }
         }
 
@@ -257,6 +271,33 @@ public class EmailToTicketService {
             return null;
         }
         return byNumber.get();
+    }
+
+    /**
+     * The per-message sender identity to preserve on the {@link com.helpdesk.support.entity.TicketComment}
+     * this email produces - see {@code TicketService#createTicketFromEmail}'s javadoc for why this
+     * exists independently of {@code customer} (a {@link User}). For a normal, unique sender
+     * address, {@code customer}'s own name already reflects this exact person - nothing extra is
+     * needed here, and this returns null so rendering falls back to it unchanged.
+     *
+     * <p>For a known shared/generic address (see {@code app.mail.shared-sender-addresses}, e.g.
+     * LinkedIn's messaging-digest-noreply mailbox, where every real member's notification email
+     * shares one address and therefore one {@code customer} row), {@code fromName} - the display
+     * name parsed straight off THIS email's own From header, e.g. "Karthik Kumar via LinkedIn" -
+     * is what actually identifies the real person, so it's captured here rather than trusting
+     * {@code customer.getName()}, which may belong to whichever different person's message first
+     * created that shared row. If even that's missing, a graceful, honest fallback is used - never
+     * inventing a name and never reusing another message's.
+     */
+    private String resolveSenderDisplayName(String fromEmail, String fromNameFromHeader) {
+        String fromName = blankToNull(fromNameFromHeader);
+        if (fromName != null) {
+            return fromName.trim();
+        }
+        if (sharedSenderAddresses.contains(fromEmail)) {
+            return "Unknown reporter via LinkedIn";
+        }
+        return null;
     }
 
     private String extractTicketReference(String subject) {

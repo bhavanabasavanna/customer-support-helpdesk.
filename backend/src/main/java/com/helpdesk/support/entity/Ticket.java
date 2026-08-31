@@ -80,15 +80,34 @@ public class Ticket {
     @Column(name = "closed_at")
     private Instant closedAt;
 
+    // Single ticket-level flag, not per-agent - "has anyone looked at this since its last
+    // activity". Defaults true at the column level (so existing tickets don't suddenly all show
+    // unread when this column is introduced) but every ticket actually created through the app
+    // explicitly starts false/unread via onCreate() below.
+    @Column(name = "is_read", nullable = false, columnDefinition = "boolean not null default true")
+    private boolean read;
+
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
         this.createdAt = now;
         this.updatedAt = now;
+        this.read = false;
     }
 
     @PreUpdate
     protected void onUpdate() {
+        this.updatedAt = Instant.now();
+    }
+
+    /**
+     * Explicitly marks the ticket as freshly active so it sorts to the top of updatedAt-ordered
+     * lists, for activity (an additional reporter linked, an inbound reply recorded, a public
+     * agent reply posted) that doesn't otherwise change any persisted field on the ticket itself -
+     * {@code @PreUpdate} only fires when Hibernate's dirty-checking sees a changed field, and
+     * without this, saving the ticket afterward would be a no-op UPDATE that never runs.
+     */
+    public void touch() {
         this.updatedAt = Instant.now();
     }
 
@@ -210,5 +229,13 @@ public class Ticket {
 
     public void setClosedAt(Instant closedAt) {
         this.closedAt = closedAt;
+    }
+
+    public boolean isRead() {
+        return read;
+    }
+
+    public void setRead(boolean read) {
+        this.read = read;
     }
 }

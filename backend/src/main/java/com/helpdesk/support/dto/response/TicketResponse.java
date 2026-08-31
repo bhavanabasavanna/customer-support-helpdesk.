@@ -25,6 +25,7 @@ public record TicketResponse(
         int additionalReporterCount,
         List<ReporterSummaryResponse> additionalReporters,
         Long possibleDuplicateOfTicketId,
-        String possibleDuplicateOfTicketNumber
+        String possibleDuplicateOfTicketNumber,
+        boolean isRead
 ) {
 }

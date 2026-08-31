@@ -71,7 +71,12 @@ class TicketCorrelationServiceTest {
     }
 
     @Test
-    void differentSendersReportingSameIncident_correlatesViaSharedFailureSignal() {
+    void differentSendersReportingSameIncident_viaSharedFailureSignalAlone_isFlaggedNotAutoLinked() {
+        // Historically this shared-failure-signal-plus-moderate-similarity pattern auto-linked at
+        // HIGH confidence. That rule was removed: a false MERGE is worse than a missed one, so
+        // when subject and body only agree at a MEDIUM level (0.5 here, well under the 0.85 high
+        // bar) this must now flag as a possible duplicate and still create its own ticket, never
+        // auto-link.
         Ticket candidate = candidateTicket(4L, "Invoice upload returns 500 error",
                 "Invoice upload returns 500 error");
         stubCandidates(candidate);
@@ -79,8 +84,58 @@ class TicketCorrelationServiceTest {
         CorrelationResult result = service.correlate("Getting HTTP 500 while uploading invoices",
                 "Getting HTTP 500 while uploading invoices");
 
-        assertThat(result.matchType()).isEqualTo(CorrelationMatchType.SAME_BUSINESS_ISSUE);
+        assertThat(result.matchType()).isEqualTo(CorrelationMatchType.POSSIBLE_DUPLICATE);
         assertThat(result.matchedTicketId()).isEqualTo(4L);
+        assertThat(result.confidence()).isLessThan(properties.getHighConfidenceThreshold());
+    }
+
+    @Test
+    void reusedGenericSubjectWithUnrelatedBody_doesNotAutoLink() {
+        // The reported bug: a test ticket titled "RR test 2" and an unrelated invoice-upload
+        // email that happens to reuse the same generic subject line must never be auto-merged
+        // just because the subject matches - the bodies describe completely different problems.
+        Ticket candidate = candidateTicket(6L, "RR test 2", "testing round robin");
+        stubCandidates(candidate);
+
+        CorrelationResult result = service.correlate("RR test 2", "Hi, I am unable to upload the invoice");
+
+        assertThat(result.matchType()).isEqualTo(CorrelationMatchType.POSSIBLE_DUPLICATE);
+        assertThat(result.matchedTicketId()).isEqualTo(6L);
+    }
+
+    @Test
+    void testingRoundRobinVsUnableToUploadInvoice_areSeparateTickets() {
+        Ticket candidate = candidateTicket(7L, "RR test 2", "testing round robin");
+        stubCandidates(candidate);
+
+        CorrelationResult result = service.correlate("Invoice upload issue", "Hi, I am unable to upload the invoice");
+
+        assertThat(result.matchType()).isEqualTo(CorrelationMatchType.NO_MATCH);
+    }
+
+    @Test
+    void sharedGenericSupportVocabularyAlone_doesNotAutoLink() {
+        Ticket candidate = candidateTicket(8L, "Problem with invoice",
+                "There is a problem, the invoice upload failed and it is not working.");
+        stubCandidates(candidate);
+
+        CorrelationResult result = service.correlate("Invoice problem",
+                "I am unable to complete the invoice upload, it is not working and shows an error.");
+
+        assertThat(result.matchType()).isNotEqualTo(CorrelationMatchType.SAME_BUSINESS_ISSUE);
+    }
+
+    @Test
+    void identicalGenericBodyWordsAlone_doesNotAutoLinkEvenWithSubjectAgreement() {
+        // Body text made ENTIRELY of generic support vocabulary, identical on both sides, plus a
+        // subject that agrees at a moderate (not high) level - must still not auto-link, because
+        // none of the shared body tokens are meaningful (non-generic) evidence of the same issue.
+        Ticket candidate = candidateTicket(10L, "Problem with invoice upload again", "invoice upload problem");
+        stubCandidates(candidate);
+
+        CorrelationResult result = service.correlate("Problem with invoice upload today", "invoice upload problem");
+
+        assertThat(result.matchType()).isEqualTo(CorrelationMatchType.POSSIBLE_DUPLICATE);
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.helpdesk.support.dto.request.AssignTicketRequest;
 import com.helpdesk.support.dto.request.CreateCommentRequest;
 import com.helpdesk.support.dto.request.CreateTicketRequest;
 import com.helpdesk.support.dto.request.UpdatePriorityRequest;
+import com.helpdesk.support.dto.request.UpdateReadStatusRequest;
 import com.helpdesk.support.dto.request.UpdateStatusRequest;
 import com.helpdesk.support.dto.request.UpdateTicketRequest;
 import com.helpdesk.support.dto.response.CommentResponse;
@@ -18,6 +19,7 @@ import com.helpdesk.support.service.TicketService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -92,6 +94,20 @@ public class TicketController {
         Long changedByUserId = CurrentUserContext.require().id();
         UpdatePriorityRequest trusted = new UpdatePriorityRequest(request.priority(), changedByUserId);
         return ResponseEntity.ok(ticketService.updatePriority(id, trusted));
+    }
+
+    @PatchMapping("/{id}/read-status")
+    public ResponseEntity<TicketResponse> updateReadStatus(@PathVariable Long id,
+                                                             @Valid @RequestBody UpdateReadStatusRequest request) {
+        CurrentUserContext.require();
+        return ResponseEntity.ok(ticketService.updateReadStatus(id, request));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteTicket(@PathVariable Long id) {
+        CurrentUserContext.requireAdmin();
+        ticketService.deleteTicket(id);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{id}/comments")

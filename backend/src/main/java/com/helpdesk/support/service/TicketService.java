@@ -4,6 +4,7 @@ import com.helpdesk.support.dto.request.AssignTicketRequest;
 import com.helpdesk.support.dto.request.CreateCommentRequest;
 import com.helpdesk.support.dto.request.CreateTicketRequest;
 import com.helpdesk.support.dto.request.UpdatePriorityRequest;
+import com.helpdesk.support.dto.request.UpdateReadStatusRequest;
 import com.helpdesk.support.dto.request.UpdateStatusRequest;
 import com.helpdesk.support.dto.request.UpdateTicketRequest;
 import com.helpdesk.support.dto.response.CommentResponse;
@@ -29,7 +30,11 @@ import com.helpdesk.support.entity.enums.TicketStatus;
 import com.helpdesk.support.exception.InvalidRequestException;
 import com.helpdesk.support.exception.ResourceNotFoundException;
 import com.helpdesk.support.repository.EmailLogRepository;
+import com.helpdesk.support.repository.NotificationRepository;
+import com.helpdesk.support.repository.ProcessedInboundEmailRepository;
+import com.helpdesk.support.repository.TicketAttachmentRepository;
 import com.helpdesk.support.repository.TicketCommentRepository;
+import com.helpdesk.support.repository.TicketCorrelationLogRepository;
 import com.helpdesk.support.repository.TicketHistoryRepository;
 import com.helpdesk.support.repository.TicketReporterRepository;
 import com.helpdesk.support.repository.TicketRepository;
@@ -63,6 +68,10 @@ public class TicketService {
     private final NotificationService notificationService;
     private final NotificationSettingsService notificationSettingsService;
     private final TicketReporterRepository ticketReporterRepository;
+    private final TicketAttachmentRepository ticketAttachmentRepository;
+    private final ProcessedInboundEmailRepository processedInboundEmailRepository;
+    private final NotificationRepository notificationRepository;
+    private final TicketCorrelationLogRepository ticketCorrelationLogRepository;
 
     public TicketService(TicketRepository ticketRepository,
                           UserRepository userRepository,
@@ -74,7 +83,11 @@ public class TicketService {
                           AssignmentService assignmentService,
                           NotificationService notificationService,
                           NotificationSettingsService notificationSettingsService,
-                          TicketReporterRepository ticketReporterRepository) {
+                          TicketReporterRepository ticketReporterRepository,
+                          TicketAttachmentRepository ticketAttachmentRepository,
+                          ProcessedInboundEmailRepository processedInboundEmailRepository,
+                          NotificationRepository notificationRepository,
+                          TicketCorrelationLogRepository ticketCorrelationLogRepository) {
         this.ticketRepository = ticketRepository;
         this.userRepository = userRepository;
         this.userService = userService;
@@ -86,6 +99,10 @@ public class TicketService {
         this.notificationService = notificationService;
         this.notificationSettingsService = notificationSettingsService;
         this.ticketReporterRepository = ticketReporterRepository;
+        this.ticketAttachmentRepository = ticketAttachmentRepository;
+        this.processedInboundEmailRepository = processedInboundEmailRepository;
+        this.notificationRepository = notificationRepository;
+        this.ticketCorrelationLogRepository = ticketCorrelationLogRepository;
     }
 
     /**
@@ -143,6 +160,21 @@ public class TicketService {
     public Ticket createTicketFromEmail(User customer, String subject, String description, String rawBody,
                                          String providerMessageId, String graphConversationId,
                                          Long possibleDuplicateOfTicketId) {
+        return createTicketFromEmail(customer, subject, description, rawBody, providerMessageId,
+                graphConversationId, possibleDuplicateOfTicketId, null);
+    }
+
+    /**
+     * Same as the overload above, plus {@code senderDisplayName} - the literal sender name
+     * extracted from this specific inbound email, preserved on the opening comment independently
+     * of {@code customer} (see {@link TicketComment#getSenderDisplayName()} for why: a generic/
+     * shared sender address like LinkedIn's notification mailbox resolves every different real
+     * person to the same {@code customer} row, so the per-message display name is the only place
+     * their actual identity survives). Null behaves exactly like the overload above.
+     */
+    public Ticket createTicketFromEmail(User customer, String subject, String description, String rawBody,
+                                         String providerMessageId, String graphConversationId,
+                                         Long possibleDuplicateOfTicketId, String senderDisplayName) {
         Ticket ticket = new Ticket();
         ticket.setSubject(subject);
         ticket.setDescription(description);
@@ -156,7 +188,7 @@ public class TicketService {
         ticket.setPossibleDuplicateOfTicketId(possibleDuplicateOfTicketId);
 
         Ticket saved = persistNewTicket(ticket, null);
-        recordInboundEmailComment(saved, customer, rawBody, providerMessageId, graphConversationId);
+        recordInboundEmailComment(saved, customer, rawBody, providerMessageId, graphConversationId, senderDisplayName);
         eventPublisher.publishEvent(new TicketAutoAssignmentEvent(saved.getId()));
 
         // Admin/manager alert - only for automatically (email) created tickets. A human agent
@@ -185,6 +217,20 @@ public class TicketService {
      */
     public Ticket linkAdditionalReporter(Long ticketId, User reporter, String rawBody,
                                           String providerMessageId, String providerConversationId) {
+        return linkAdditionalReporter(ticketId, reporter, rawBody, providerMessageId, providerConversationId, null);
+    }
+
+    /**
+     * Same as the overload above, plus {@code senderDisplayName} - see
+     * {@link #createTicketFromEmail(User, String, String, String, String, String, Long, String)}'s
+     * javadoc for why this exists. Particularly important here: two different real people sharing
+     * one generic sender address (and therefore one {@code reporter} User row) must still each
+     * show their own name on their own message - never the other's, and never whichever of them
+     * happened to be linked first.
+     */
+    public Ticket linkAdditionalReporter(Long ticketId, User reporter, String rawBody,
+                                          String providerMessageId, String providerConversationId,
+                                          String senderDisplayName) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket not found with id " + ticketId));
 
@@ -199,7 +245,14 @@ public class TicketService {
             recordHistory(ticket, "relatedReport", null, "Related issue reported by " + reporter.getEmail(), reporter);
         }
 
-        recordInboundEmailComment(ticket, reporter, rawBody, providerMessageId, providerConversationId);
+        recordInboundEmailComment(ticket, reporter, rawBody, providerMessageId, providerConversationId, senderDisplayName);
+
+        // A linked report is meaningful new activity on this ticket even though none of its own
+        // fields changed - touch() + save so it sorts to the top of updatedAt-ordered ticket lists.
+        // Also marks it unread: this is new customer-side activity nobody has triaged yet.
+        ticket.touch();
+        ticket.setRead(false);
+        ticketRepository.save(ticket);
 
         if (isNewReporter && notificationSettingsService.isReporterLinkedNotificationEnabled()) {
             eventPublisher.publishEvent(new TicketNotificationEvent(ticket.getId(), reporter.getEmail(),
@@ -442,6 +495,56 @@ public class TicketService {
         return toResponse(saved);
     }
 
+    /**
+     * A single ticket-level "has anyone looked at this" flag (not per-agent) - see
+     * {@link Ticket#isRead()}'s javadoc. Deliberately not routed through {@link #recordHistory}:
+     * this is view-state, not a change to the ticket's own substance, so it shouldn't clutter the
+     * agent-facing activity timeline the way a status/priority/assignment change does.
+     */
+    public TicketResponse updateReadStatus(Long id, UpdateReadStatusRequest request) {
+        Ticket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found with id " + id));
+        ticket.setRead(request.read());
+        Ticket saved = ticketRepository.saveAndFlush(ticket);
+        return toResponse(saved);
+    }
+
+    /**
+     * Permanently deletes a ticket and everything that references it. No entity in this codebase
+     * cascades deletes (no {@code @OneToMany} on {@link Ticket}, no {@code ON DELETE CASCADE} in
+     * the generated schema), so every dependent row has to be removed explicitly, in FK dependency
+     * order, before the ticket row itself - otherwise the final delete fails with a constraint
+     * violation. {@code possibleDuplicateOfTicketId} is a self-reference on this same table (one
+     * ticket can point at another as a "possible duplicate" hint) and is cleared on any other
+     * ticket pointing at this one for the same reason.
+     *
+     * <p>Attachment BLOBs in storage are intentionally NOT deleted here - only their DB metadata
+     * rows - to avoid adding an external storage call (and its failure modes) to a destructive,
+     * irreversible admin action. A stray orphaned blob is a minor storage cost, not a correctness
+     * or security issue.
+     *
+     * <p>Callers are responsible for the admin-only check (see {@code TicketController}) - this
+     * method itself has no authorization opinion, matching every other method on this service.
+     */
+    public void deleteTicket(Long id) {
+        Ticket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found with id " + id));
+
+        log.warn("Deleting ticket {} ({}) and all its associated data - this is a permanent, irreversible action",
+                ticket.getTicketNumber(), id);
+
+        ticketRepository.clearPossibleDuplicateReferencesTo(id);
+        ticketCorrelationLogRepository.deleteByMatchedTicketId(id);
+        processedInboundEmailRepository.deleteByTicketId(id);
+        notificationRepository.deleteByTicketId(id);
+        ticketReporterRepository.deleteByTicketId(id);
+        emailLogRepository.deleteByTicketId(id);
+        ticketAttachmentRepository.deleteByTicketId(id);
+        ticketHistoryRepository.deleteByTicketId(id);
+        ticketCommentRepository.deleteByTicketId(id);
+        ticketRepository.delete(ticket);
+    }
+
     public CommentResponse addComment(Long ticketId, CreateCommentRequest request) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket not found with id " + ticketId));
@@ -461,6 +564,13 @@ public class TicketService {
 
         boolean isAgentPublicReply = !request.isInternal()
                 && (author.getRole() == Role.SUPPORT_AGENT || author.getRole() == Role.ADMIN);
+        if (isAgentPublicReply) {
+            // A public reply is meaningful new activity on this ticket even though none of its
+            // own fields changed - touch() + save so it sorts to the top of updatedAt-ordered
+            // ticket lists.
+            ticket.touch();
+            ticketRepository.save(ticket);
+        }
         if (isAgentPublicReply && notificationSettingsService.isCustomerAgentReplyNotificationEnabled()) {
             eventPublisher.publishEvent(new TicketNotificationEvent(ticket.getId(), ticket.getCustomer().getEmail(), EmailTemplates.publicReply(ticket, saved)));
         }
@@ -481,17 +591,37 @@ public class TicketService {
      */
     public CommentResponse recordInboundEmailMessage(Long ticketId, User customer, String content,
                                                       String providerMessageId, String providerConversationId) {
+        return recordInboundEmailMessage(ticketId, customer, content, providerMessageId, providerConversationId, null);
+    }
+
+    /**
+     * Same as the overload above, plus {@code senderDisplayName} - see
+     * {@link #createTicketFromEmail(User, String, String, String, String, String, Long, String)}'s
+     * javadoc for why this exists.
+     */
+    public CommentResponse recordInboundEmailMessage(Long ticketId, User customer, String content,
+                                                      String providerMessageId, String providerConversationId,
+                                                      String senderDisplayName) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket not found with id " + ticketId));
 
         if (ticket.getStatus() == TicketStatus.RESOLVED || ticket.getStatus() == TicketStatus.CLOSED) {
             TicketStatus oldStatus = ticket.getStatus();
             ticket.setStatus(TicketStatus.OPEN);
+            ticket.setRead(false);
             ticket = ticketRepository.saveAndFlush(ticket);
             recordHistory(ticket, "status", oldStatus.name(), TicketStatus.OPEN.name(), customer);
+        } else {
+            // Reopening above already bumps updatedAt via @PreUpdate (status is a changed field);
+            // the common case - replying while already OPEN/ASSIGNED/IN_PROGRESS - touches no
+            // other ticket field, so it needs an explicit touch() to surface as new activity.
+            // Also marks it unread - a new customer reply nobody has triaged yet.
+            ticket.touch();
+            ticket.setRead(false);
+            ticketRepository.save(ticket);
         }
 
-        TicketComment saved = recordInboundEmailComment(ticket, customer, content, providerMessageId, providerConversationId);
+        TicketComment saved = recordInboundEmailComment(ticket, customer, content, providerMessageId, providerConversationId, senderDisplayName);
         recordHistory(ticket, "customerReply", null, "email", customer);
 
         return toCommentResponse(saved);
@@ -504,7 +634,8 @@ public class TicketService {
      * regardless of which of the three callers above it came from.
      */
     private TicketComment recordInboundEmailComment(Ticket ticket, User author, String content,
-                                                      String providerMessageId, String providerConversationId) {
+                                                      String providerMessageId, String providerConversationId,
+                                                      String senderDisplayName) {
         TicketComment comment = new TicketComment();
         comment.setTicket(ticket);
         comment.setAuthor(author);
@@ -514,6 +645,7 @@ public class TicketService {
         comment.setMessageType(MessageType.EMAIL);
         comment.setProviderMessageId(providerMessageId);
         comment.setProviderConversationId(providerConversationId);
+        comment.setSenderDisplayName(senderDisplayName);
         return ticketCommentRepository.save(comment);
     }
 
@@ -613,7 +745,8 @@ public class TicketService {
                 additionalReporters.size(),
                 additionalReporters,
                 ticket.getPossibleDuplicateOfTicketId(),
-                possibleDuplicateOfTicketNumber
+                possibleDuplicateOfTicketNumber,
+                ticket.isRead()
         );
     }
 
@@ -627,13 +760,29 @@ public class TicketService {
     private CommentResponse toCommentResponse(TicketComment comment) {
         return new CommentResponse(
                 comment.getId(),
-                toUserSummary(comment.getAuthor()),
+                toCommentAuthorSummary(comment),
                 comment.getContent(),
                 comment.isInternal(),
                 comment.getDirection(),
                 comment.getMessageType(),
                 comment.getCreatedAt()
         );
+    }
+
+    /**
+     * The author summary shown for one specific comment. Normally identical to
+     * {@code toUserSummary(comment.getAuthor())} - but when a {@code senderDisplayName} override
+     * was captured for this message (see {@link TicketComment#getSenderDisplayName()}), its
+     * {@code name} is substituted so each message shows its own actual sender, while {@code id}/
+     * {@code email}/{@code role} still reflect the real linked User record.
+     */
+    private UserSummaryResponse toCommentAuthorSummary(TicketComment comment) {
+        UserSummaryResponse author = toUserSummary(comment.getAuthor());
+        String override = comment.getSenderDisplayName();
+        if (author == null || override == null || override.isBlank()) {
+            return author;
+        }
+        return new UserSummaryResponse(author.id(), override, author.email(), author.role());
     }
 
     private TicketHistoryResponse toHistoryResponse(TicketHistory history) {

@@ -54,16 +54,16 @@ export function MyTicketsPage() {
 
       <div className="flex-1 px-4 py-6 sm:px-6">
         <div className="overflow-hidden rounded-[var(--radius-card)] border border-[var(--border-card)] bg-[var(--bg-card)] shadow-[var(--shadow-card)]">
-          <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-card)] px-5 py-3.5">
-            <div className="relative min-w-[220px] flex-1 max-w-sm">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-secondary)]" />
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-card)] px-4 py-2.5">
+            <div className="relative min-w-[200px] flex-1 max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-secondary)]" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search ticket #, subject, customer…"
                 aria-label="Search my tickets"
-                className={`${fieldClasses()} pl-9`}
+                className={`${fieldClasses()} pl-8`}
               />
             </div>
 
@@ -71,7 +71,7 @@ export function MyTicketsPage() {
               aria-label="Filter by status"
               value={status}
               onChange={(value) => setStatus(value as TicketStatus | "")}
-              className="w-auto min-w-[150px]"
+              className="w-auto min-w-[130px]"
               options={[
                 { value: "", label: "All statuses" },
                 ...TICKET_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") })),
@@ -82,7 +82,7 @@ export function MyTicketsPage() {
               aria-label="Filter by priority"
               value={priority}
               onChange={(value) => setPriority(value as TicketPriority | "")}
-              className="w-auto min-w-[140px]"
+              className="w-auto min-w-[120px]"
               options={[
                 { value: "", label: "All priorities" },
                 ...TICKET_PRIORITIES.map((p) => ({ value: p, label: p })),
@@ -92,10 +92,10 @@ export function MyTicketsPage() {
             {hasActiveFilters && (
               <button
                 onClick={clearFilters}
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-section)] hover:text-[var(--text-primary)]"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-section)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
-                Clear filters
+                Clear
               </button>
             )}
           </div>

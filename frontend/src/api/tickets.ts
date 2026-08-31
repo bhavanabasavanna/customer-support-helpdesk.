@@ -8,6 +8,7 @@ import type {
   TicketHistoryEntry,
   TicketPriority,
   TicketStatus,
+  UpdateTicketPayload,
 } from "./types";
 
 function buildQuery(filters: TicketFiltersState): string {
@@ -36,6 +37,14 @@ export const ticketsApi = {
 
   updatePriority: (id: number, priority: TicketPriority) =>
     apiClient.patch<Ticket>(`/api/tickets/${id}/priority`, { priority }),
+
+  updateReadStatus: (id: number, read: boolean) =>
+    apiClient.patch<Ticket>(`/api/tickets/${id}/read-status`, { read }),
+
+  update: (id: number, payload: UpdateTicketPayload) =>
+    apiClient.put<Ticket>(`/api/tickets/${id}`, payload),
+
+  remove: (id: number) => apiClient.delete<void>(`/api/tickets/${id}`),
 
   listComments: (id: number) => apiClient.get<Comment[]>(`/api/tickets/${id}/comments`),
 

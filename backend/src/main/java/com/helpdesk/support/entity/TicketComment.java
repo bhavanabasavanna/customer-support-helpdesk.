@@ -56,6 +56,16 @@ public class TicketComment {
     @Column(name = "provider_conversation_id")
     private String providerConversationId;
 
+    // The literal sender display name extracted from THIS specific inbound email - independent
+    // of `author`, which may be a shared placeholder User for generic/no-reply sender addresses
+    // (e.g. LinkedIn's messaging-digest-noreply@linkedin.com, where many different real people's
+    // notifications share one address and therefore one User row). Null for outbound/internal
+    // comments and for any inbound comment where the raw sender name matches what author.getName()
+    // already shows - rendering falls back to author.getName() when this is null (see
+    // TicketService#toCommentResponse).
+    @Column(name = "sender_display_name")
+    private String senderDisplayName;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -138,5 +148,13 @@ public class TicketComment {
 
     public void setProviderConversationId(String providerConversationId) {
         this.providerConversationId = providerConversationId;
+    }
+
+    public String getSenderDisplayName() {
+        return senderDisplayName;
+    }
+
+    public void setSenderDisplayName(String senderDisplayName) {
+        this.senderDisplayName = senderDisplayName;
     }
 }

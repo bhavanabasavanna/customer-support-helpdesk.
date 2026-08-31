@@ -58,6 +58,16 @@ export interface Ticket {
   additionalReporters: ReporterSummary[];
   possibleDuplicateOfTicketId: number | null;
   possibleDuplicateOfTicketNumber: string | null;
+  isRead: boolean;
+}
+
+export interface UpdateTicketPayload {
+  subject: string;
+  description: string;
+  category?: string | null;
+  priority: TicketPriority;
+  status: TicketStatus;
+  assignedAgentId?: number | null;
 }
 
 export type MessageDirection = "INBOUND" | "OUTBOUND";

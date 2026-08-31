@@ -5,6 +5,7 @@ import type {
   TicketFiltersState,
   TicketPriority,
   TicketStatus,
+  UpdateTicketPayload,
 } from "../api/types";
 
 export function useTicketsQuery(filters: TicketFiltersState) {
@@ -84,6 +85,32 @@ export function useUpdatePriorityMutation(id: number) {
   return useMutation({
     mutationFn: (priority: TicketPriority) => ticketsApi.updatePriority(id, priority),
     onSuccess: () => invalidateTicket(queryClient, id),
+  });
+}
+
+export function useUpdateReadStatusMutation(id: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (read: boolean) => ticketsApi.updateReadStatus(id, read),
+    onSuccess: () => invalidateTicket(queryClient, id),
+  });
+}
+
+export function useUpdateTicketMutation(id: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: UpdateTicketPayload) => ticketsApi.update(id, payload),
+    onSuccess: () => invalidateTicket(queryClient, id),
+  });
+}
+
+export function useDeleteTicketMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => ticketsApi.remove(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["tickets"] });
+    },
   });
 }
 

@@ -65,7 +65,8 @@ class EmailToTicketServiceTest {
 
     private final EmailToTicketService service = new EmailToTicketService(
             inboundEmailService, ticketRepository, userService, processedInboundEmailRepository,
-            ticketService, ticketAttachmentService, emailSummaryService, ticketCorrelationService);
+            ticketService, ticketAttachmentService, emailSummaryService, ticketCorrelationService,
+            "messaging-digest-noreply@linkedin.com");
 
     /**
      * Default: the summarizer echoes the raw body back unchanged, and correlation finds nothing -
@@ -87,13 +88,13 @@ class EmailToTicketServiceTest {
         when(userService.findOrCreateCustomer("new.customer@example.com", "New Customer")).thenReturn(savedCustomer);
         Ticket createdTicket = ticket(100L);
         when(ticketService.createTicketFromEmail(eq(savedCustomer), eq("Payment failed"), eq("It broke"), eq("It broke"),
-                eq("graph-1"), isNull(), isNull())).thenReturn(createdTicket);
+                eq("graph-1"), isNull(), isNull(), eq("New Customer"))).thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(100L)).thenReturn(createdTicket);
 
         Ticket result = service.processMessage(message);
 
         assertThat(result).isSameAs(createdTicket);
-        verify(ticketService).createTicketFromEmail(savedCustomer, "Payment failed", "It broke", "It broke", "graph-1", null, null);
+        verify(ticketService).createTicketFromEmail(savedCustomer, "Payment failed", "It broke", "It broke", "graph-1", null, null, "New Customer");
         verify(ticketService, never()).addComment(anyLong(), any());
         ArgumentCaptor<com.helpdesk.support.entity.ProcessedInboundEmail> captor =
                 ArgumentCaptor.forClass(com.helpdesk.support.entity.ProcessedInboundEmail.class);
@@ -110,13 +111,13 @@ class EmailToTicketServiceTest {
 
         when(userService.findOrCreateCustomer("known@example.com", "Known Customer")).thenReturn(existing);
         Ticket createdTicket = ticket(101L);
-        when(ticketService.createTicketFromEmail(existing, "Need help", "details", "details", "graph-2", null, null))
+        when(ticketService.createTicketFromEmail(existing, "Need help", "details", "details", "graph-2", null, null, "Known Customer"))
                 .thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(101L)).thenReturn(createdTicket);
 
         service.processMessage(message);
 
-        verify(ticketService).createTicketFromEmail(existing, "Need help", "details", "details", "graph-2", null, null);
+        verify(ticketService).createTicketFromEmail(existing, "Need help", "details", "details", "graph-2", null, null, "Known Customer");
     }
 
     @Test
@@ -127,7 +128,7 @@ class EmailToTicketServiceTest {
         User newCustomer = customer(9L, "twice@example.com", "Twice");
         when(userService.findOrCreateCustomer(eq("twice@example.com"), any())).thenReturn(newCustomer);
         Ticket createdTicket = ticket(102L);
-        when(ticketService.createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull()))
+        when(ticketService.createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), isNull()))
                 .thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(102L)).thenReturn(createdTicket);
 
@@ -136,7 +137,7 @@ class EmailToTicketServiceTest {
 
         assertThat(first).isSameAs(createdTicket);
         assertThat(second).isNull();
-        verify(ticketService, times(1)).createTicketFromEmail(any(), any(), any(), any(), any(), any(), any());
+        verify(ticketService, times(1)).createTicketFromEmail(any(), any(), any(), any(), any(), any(), any(), any());
         verify(processedInboundEmailRepository, times(1)).save(any());
     }
 
@@ -155,9 +156,9 @@ class EmailToTicketServiceTest {
         Ticket result = service.processMessage(reply);
 
         assertThat(result).isSameAs(existingTicket);
-        verify(ticketService, never()).createTicketFromEmail(any(), any(), any(), any(), any(), any(), any());
+        verify(ticketService, never()).createTicketFromEmail(any(), any(), any(), any(), any(), any(), any(), any());
         verify(ticketService, never()).addComment(anyLong(), any());
-        verify(ticketService).recordInboundEmailMessage(55L, existingCustomer, "Still broken", "graph-5", "conv-123");
+        verify(ticketService).recordInboundEmailMessage(55L, existingCustomer, "Still broken", "graph-5", "conv-123", "Cust");
         // Thread-matched replies are the highest-confidence scenario, decided entirely upstream -
         // correlation must never even be consulted for them.
         verifyNoInteractions(ticketCorrelationService);
@@ -171,7 +172,7 @@ class EmailToTicketServiceTest {
         User newCustomer = customer(11L, "someone@example.com", "Someone");
         when(userService.findOrCreateCustomer(eq("someone@example.com"), any())).thenReturn(newCustomer);
         Ticket createdTicket = ticket(200L);
-        when(ticketService.createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull()))
+        when(ticketService.createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), isNull()))
                 .thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(200L)).thenReturn(createdTicket);
 
@@ -192,7 +193,7 @@ class EmailToTicketServiceTest {
         User attacker = customer(12L, "attacker@example.com", "Attacker");
         when(userService.findOrCreateCustomer(eq("attacker@example.com"), any())).thenReturn(attacker);
         Ticket newTicket = ticket(201L);
-        when(ticketService.createTicketFromEmail(eq(attacker), anyString(), anyString(), anyString(), anyString(), isNull(), isNull()))
+        when(ticketService.createTicketFromEmail(eq(attacker), anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), isNull()))
                 .thenReturn(newTicket);
         when(ticketRepository.getReferenceById(201L)).thenReturn(newTicket);
 
@@ -234,7 +235,7 @@ class EmailToTicketServiceTest {
         User newCustomer = customer(20L, "cust2@example.com", "Cust2");
         when(userService.findOrCreateCustomer(eq("cust2@example.com"), any())).thenReturn(newCustomer);
         Ticket createdTicket = ticket(300L);
-        when(ticketService.createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull()))
+        when(ticketService.createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), isNull()))
                 .thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(300L)).thenReturn(createdTicket);
         when(ticketAttachmentService.attachFromBytes(eq(300L), eq("invoice.pdf"), eq("application/pdf"), any(byte[].class), isNull()))
@@ -359,7 +360,7 @@ class EmailToTicketServiceTest {
         when(userService.findOrCreateCustomer(eq("blank@example.com"), any())).thenReturn(newCustomer);
         Ticket createdTicket = ticket(400L);
         when(ticketService.createTicketFromEmail(eq(newCustomer), eq("(no subject)"), eq("(no message body)"),
-                eq("(no message body)"), eq("graph-12"), isNull(), isNull())).thenReturn(createdTicket);
+                eq("(no message body)"), eq("graph-12"), isNull(), isNull(), isNull())).thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(400L)).thenReturn(createdTicket);
 
         Ticket result = service.processMessage(message);
@@ -380,13 +381,13 @@ class EmailToTicketServiceTest {
 
         Ticket existingTicket = ticket(900L);
         when(ticketService.linkAdditionalReporter(eq(900L), eq(reporter), eq("Getting a 500 error uploading invoices"),
-                eq("graph-20"), isNull())).thenReturn(existingTicket);
+                eq("graph-20"), isNull(), eq("Reporter Two"))).thenReturn(existingTicket);
         when(ticketRepository.getReferenceById(900L)).thenReturn(existingTicket);
 
         Ticket result = service.processMessage(message);
 
         assertThat(result).isSameAs(existingTicket);
-        verify(ticketService, never()).createTicketFromEmail(any(), any(), any(), any(), any(), any(), any());
+        verify(ticketService, never()).createTicketFromEmail(any(), any(), any(), any(), any(), any(), any(), any());
         verify(ticketCorrelationService).recordDecision("graph-20", highConfidence);
     }
 
@@ -403,23 +404,106 @@ class EmailToTicketServiceTest {
 
         Ticket createdTicket = ticket(920L);
         when(ticketService.createTicketFromEmail(eq(reporter), eq("Cannot log in to dashboard"), anyString(), anyString(),
-                eq("graph-21"), isNull(), eq(910L))).thenReturn(createdTicket);
+                eq("graph-21"), isNull(), eq(910L), eq("Reporter Three"))).thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(920L)).thenReturn(createdTicket);
 
         Ticket result = service.processMessage(message);
 
         assertThat(result).isSameAs(createdTicket);
-        verify(ticketService, never()).linkAdditionalReporter(any(), any(), any(), any(), any());
+        verify(ticketService, never()).linkAdditionalReporter(any(), any(), any(), any(), any(), any());
         verify(ticketService).createTicketFromEmail(eq(reporter), eq("Cannot log in to dashboard"), anyString(), anyString(),
-                eq("graph-21"), isNull(), eq(910L));
+                eq("graph-21"), isNull(), eq(910L), eq("Reporter Three"));
         verify(ticketCorrelationService).recordDecision("graph-21", mediumConfidence);
+    }
+
+    @Test
+    void linkedInGenericSender_personA_capturesTheirOwnDisplayName_notTheSharedUsersStaleName() {
+        // The reported bug's mechanism: `sharedLinkedInUser` is the ONE User row every LinkedIn
+        // notification resolves to (its own stored name belongs to whichever sender created it
+        // first) - the fix must still capture THIS message's real sender from its own header.
+        User sharedLinkedInUser = customer(70L, "messaging-digest-noreply@linkedin.com", "Narmadha . via LinkedIn");
+        when(userService.findOrCreateCustomer("messaging-digest-noreply@linkedin.com", "Karthik Kumar via LinkedIn"))
+                .thenReturn(sharedLinkedInUser);
+        InboundEmailMessage message = fixture("li-1", "li-msg-1", null, "You have 1 new message",
+                "Karthik Kumar\n\nView message: ...", "messaging-digest-noreply@linkedin.com",
+                "Karthik Kumar via LinkedIn", List.of());
+        Ticket createdTicket = ticket(950L);
+        when(ticketService.createTicketFromEmail(eq(sharedLinkedInUser), anyString(), anyString(), anyString(),
+                eq("li-1"), isNull(), isNull(), eq("Karthik Kumar via LinkedIn"))).thenReturn(createdTicket);
+        when(ticketRepository.getReferenceById(950L)).thenReturn(createdTicket);
+
+        service.processMessage(message);
+
+        verify(ticketService).createTicketFromEmail(eq(sharedLinkedInUser), anyString(), anyString(), anyString(),
+                eq("li-1"), isNull(), isNull(), eq("Karthik Kumar via LinkedIn"));
+    }
+
+    @Test
+    void linkedInGenericSender_personB_replyOnSameThread_capturesPersonBNotPersonA() {
+        // LinkedIn digests commonly land in one Gmail thread regardless of which member they're
+        // about, so this is Scenario A (same conversationId, always attaches) - the exact path
+        // that produced TKT-000113's mixed-up display in the reported bug.
+        User sharedLinkedInUser = customer(70L, "messaging-digest-noreply@linkedin.com", "Narmadha . via LinkedIn");
+        Ticket existingTicket = ticket(951L);
+        existingTicket.setCustomer(sharedLinkedInUser);
+        when(ticketRepository.findByGraphConversationId("li-thread-1")).thenReturn(Optional.of(existingTicket));
+        when(userService.findOrCreateCustomer("messaging-digest-noreply@linkedin.com", "Karthik Kumar via LinkedIn"))
+                .thenReturn(sharedLinkedInUser);
+        when(ticketRepository.getReferenceById(951L)).thenReturn(existingTicket);
+
+        InboundEmailMessage message = fixture("li-2", "li-msg-2", "li-thread-1", "You have 1 new message",
+                "Karthik Kumar\n\nView message: ...", "messaging-digest-noreply@linkedin.com",
+                "Karthik Kumar via LinkedIn", List.of());
+
+        service.processMessage(message);
+
+        verify(ticketService).recordInboundEmailMessage(951L, sharedLinkedInUser,
+                "Karthik Kumar\n\nView message: ...", "li-2", "li-thread-1", "Karthik Kumar via LinkedIn");
+    }
+
+    @Test
+    void linkedInGenericSender_missingDisplayName_fallsBackGracefully_neverInventsOrReusesAnotherName() {
+        User sharedLinkedInUser = customer(70L, "messaging-digest-noreply@linkedin.com", "Narmadha . via LinkedIn");
+        when(userService.findOrCreateCustomer("messaging-digest-noreply@linkedin.com", null)).thenReturn(sharedLinkedInUser);
+        InboundEmailMessage message = fixture("li-3", "li-msg-3", null, "You have 1 new message",
+                "body", "messaging-digest-noreply@linkedin.com", null, List.of());
+        Ticket createdTicket = ticket(952L);
+        when(ticketService.createTicketFromEmail(eq(sharedLinkedInUser), anyString(), anyString(), anyString(),
+                eq("li-3"), isNull(), isNull(), eq("Unknown reporter via LinkedIn"))).thenReturn(createdTicket);
+        when(ticketRepository.getReferenceById(952L)).thenReturn(createdTicket);
+
+        service.processMessage(message);
+
+        verify(ticketService).createTicketFromEmail(eq(sharedLinkedInUser), anyString(), anyString(), anyString(),
+                eq("li-3"), isNull(), isNull(), eq("Unknown reporter via LinkedIn"));
+    }
+
+    @Test
+    void normalSender_missingDisplayName_neverGetsAGenericFallbackLabel() {
+        // The fallback text is reserved for known shared/generic addresses - a normal sender with
+        // no display name must keep behaving exactly as before (null, not a fabricated label).
+        InboundEmailMessage message = fixture("graph-30", "msg-30", null, "Subj", "body",
+                "plain@example.com", null, List.of());
+        User newCustomer = customer(15L, "plain@example.com", "Plain");
+        when(userService.findOrCreateCustomer(eq("plain@example.com"), any())).thenReturn(newCustomer);
+        Ticket createdTicket = ticket(960L);
+        when(ticketService.createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(),
+                isNull(), isNull(), isNull())).thenReturn(createdTicket);
+        when(ticketRepository.getReferenceById(960L)).thenReturn(createdTicket);
+
+        service.processMessage(message);
+
+        verify(ticketService).createTicketFromEmail(eq(newCustomer), anyString(), anyString(), anyString(), anyString(),
+                isNull(), isNull(), isNull());
     }
 
     private void stubSuccessfulTicketCreation(String email, long ticketId) {
         User customer = customer(ticketId, email, email);
         when(userService.findOrCreateCustomer(eq(email), any())).thenReturn(customer);
         Ticket createdTicket = ticket(ticketId);
-        when(ticketService.createTicketFromEmail(eq(customer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull()))
+        // fixtureAt() passes fromEmail as fromName too, so the resolved senderDisplayName equals
+        // the email address itself here - not null.
+        when(ticketService.createTicketFromEmail(eq(customer), anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), eq(email)))
                 .thenReturn(createdTicket);
         when(ticketRepository.getReferenceById(ticketId)).thenReturn(createdTicket);
     }

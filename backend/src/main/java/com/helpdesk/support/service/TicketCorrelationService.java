@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Decides whether a brand-new inbound email - one that did NOT already match an existing ticket
@@ -41,21 +42,28 @@ import java.util.Set;
  *       identifier is treated as proof of a different case, not weak evidence.</li>
  *   <li><b>HIGH</b> -&gt; {@link CorrelationMatchType#SAME_BUSINESS_ISSUE}, auto-linked (see
  *       {@code TicketService#linkAdditionalReporter}): a shared business identifier (topical
- *       overlap only raises confidence further, it isn't required); OR subject/body similarity
- *       alone clears {@code highConfidenceThreshold}; OR a shared "strong signal" token (an error
- *       code like "500", or a failure word like "timeout"/"crash") plus moderate similarity -
- *       this last rule is what correctly auto-links the product spec's own canonical example
- *       ("Invoice upload returns 500 error" / "Getting HTTP 500 while uploading invoices" - two
- *       different senders, different wording, same incident).</li>
- *   <li><b>MEDIUM</b> -&gt; {@link CorrelationMatchType#POSSIBLE_DUPLICATE}: similarity alone
- *       clears {@code mediumConfidenceThreshold} with no identifier/strong-signal support. Never
- *       auto-linked, only flagged ({@code Ticket.possibleDuplicateOfTicketId}) for admin review -
- *       this app has no merge-review workflow, so MEDIUM always still creates its own ticket.</li>
+ *       overlap only raises confidence further, it isn't required); OR subject AND body each
+ *       independently show meaningful agreement (one of the two clears
+ *       {@code highConfidenceThreshold} on its own, corroborated by the other clearing at least
+ *       {@code mediumConfidenceThreshold}), with the body side additionally requiring at least
+ *       {@value #MIN_MEANINGFUL_SHARED_TOKENS} shared tokens that aren't generic support
+ *       vocabulary (see {@link #GENERIC_WORDS}). Subject and body are scored as two SEPARATE
+ *       token sets, never merged into one combined bag-of-words - a reused/generic subject line
+ *       (e.g. two unrelated emails both titled "RR test 2") must never auto-link two tickets whose
+ *       bodies describe unrelated problems, and two emails that merely share common support
+ *       words ("error", "invoice", "unable", "upload", "problem", ...) must never auto-link on
+ *       that overlap alone.</li>
+ *   <li><b>MEDIUM</b> -&gt; {@link CorrelationMatchType#POSSIBLE_DUPLICATE}: subject OR body
+ *       similarity alone clears {@code mediumConfidenceThreshold} without qualifying for HIGH.
+ *       Never auto-linked, only flagged ({@code Ticket.possibleDuplicateOfTicketId}) for admin
+ *       review - this app has no merge-review workflow, so MEDIUM always still creates its own
+ *       ticket.</li>
  *   <li>Everything else -&gt; {@link CorrelationMatchType#NO_MATCH}.</li>
  * </ul>
  * This is a deliberately conservative design: a false MERGE (two unrelated customers' problems
- * silently combined) is a much worse outcome than a missed merge, per the product's own
- * "avoid false merging" rule.
+ * silently combined) is a much worse outcome than a missed merge - when confidence is uncertain,
+ * this class prefers a false negative (a new, possibly-duplicate ticket) over a false positive
+ * (a wrongly-merged one).
  *
  * <p>Candidates are restricted to OPEN/ASSIGNED/IN_PROGRESS tickets created within
  * {@link DuplicateDetectionProperties#getWindowDays()} (default 7 days) - closed history is never
@@ -68,9 +76,24 @@ public class TicketCorrelationService {
     private static final List<TicketStatus> ACTIVE_STATUSES =
             List.of(TicketStatus.OPEN, TicketStatus.ASSIGNED, TicketStatus.IN_PROGRESS);
 
-    // Below this, a shared strong-signal token alone isn't enough corroboration to auto-link -
-    // two tickets could both mention "error" while describing completely different problems.
-    private static final double STRONG_SIGNAL_MIN_SIMILARITY = 0.35;
+    // Common support vocabulary that carries almost no discriminating power on its own - two
+    // unrelated customers routinely use these same words ("I am unable to upload the invoice" /
+    // "there is a problem with the upload"), so a shared token from this set must never by itself
+    // count as evidence of the same underlying issue. A specific error code ("500") or a genuine
+    // business identifier is NOT in this set and still counts fully - only generic words are
+    // excluded.
+    private static final Set<String> GENERIC_WORDS = Set.of(
+            "error", "issue", "fail", "crash", "timeout", "exception", "down", "outage",
+            "unavailable", "broken", "denied", "unauthorized", "reject", "corrupt",
+            "unable", "invoice", "problem", "upload", "work", "trouble", "help",
+            "request", "ticket", "urgent", "wrong", "bug", "fix", "need", "cannot"
+    );
+
+    // A HIGH match via similarity (no shared business identifier) additionally requires the
+    // body's shared tokens to include at least this many that aren't in GENERIC_WORDS - otherwise
+    // two short, generic messages ("testing round robin" vs "unable to upload the invoice") could
+    // ride a high Jaccard ratio purely from small-token-set noise or common support wording.
+    private static final int MIN_MEANINGFUL_SHARED_TOKENS = 2;
 
     private final TicketRepository ticketRepository;
     private final TicketCorrelationLogRepository correlationLogRepository;
@@ -92,13 +115,13 @@ public class TicketCorrelationService {
         }
 
         Set<String> newIdentifiers = EmailContentNormalizer.extractIdentifiers(subject + " " + cleanedBody);
-        Set<String> newTokens = EmailContentNormalizer.tokenize(subject + " " + cleanedBody);
         Set<String> newSubjectTokens = EmailContentNormalizer.tokenize(subject);
+        Set<String> newBodyTokens = EmailContentNormalizer.tokenize(cleanedBody);
 
         CorrelationResult best = CorrelationResult.noMatch();
 
         for (Ticket candidate : candidates) {
-            CorrelationResult result = evaluate(candidate, newIdentifiers, newTokens, newSubjectTokens);
+            CorrelationResult result = evaluate(candidate, newIdentifiers, newSubjectTokens, newBodyTokens);
             if (result != null && result.confidence() > best.confidence()) {
                 best = result;
             }
@@ -106,7 +129,8 @@ public class TicketCorrelationService {
         return best;
     }
 
-    private CorrelationResult evaluate(Ticket candidate, Set<String> newIdentifiers, Set<String> newTokens, Set<String> newSubjectTokens) {
+    private CorrelationResult evaluate(Ticket candidate, Set<String> newIdentifiers,
+                                        Set<String> newSubjectTokens, Set<String> newBodyTokens) {
         Set<String> candidateIdentifiers = EmailContentNormalizer.extractIdentifiers(candidate.getSubject() + " " + candidate.getDescription());
         boolean bothHaveIdentifiers = !newIdentifiers.isEmpty() && !candidateIdentifiers.isEmpty();
         Set<String> sharedIdentifiers = intersection(newIdentifiers, candidateIdentifiers);
@@ -117,39 +141,50 @@ public class TicketCorrelationService {
             return null;
         }
 
-        Set<String> candidateTokens = EmailContentNormalizer.tokenize(candidate.getSubject() + " " + candidate.getDescription());
+        // Subject and body are deliberately scored as two SEPARATE token sets (never merged into
+        // one combined bag-of-words) - see the class javadoc for why: a shared/generic subject
+        // line must not be able to out-vote a completely unrelated body, or vice versa.
         Set<String> candidateSubjectTokens = EmailContentNormalizer.tokenize(candidate.getSubject());
-        double bodyJaccard = EmailContentNormalizer.jaccard(newTokens, candidateTokens);
+        Set<String> candidateBodyTokens = EmailContentNormalizer.tokenize(candidate.getDescription());
         double subjectJaccard = EmailContentNormalizer.jaccard(newSubjectTokens, candidateSubjectTokens);
-        double combined = Math.max(subjectJaccard, bodyJaccard);
+        double bodyJaccard = EmailContentNormalizer.jaccard(newBodyTokens, candidateBodyTokens);
 
         List<String> reasons = new ArrayList<>();
 
         if (!sharedIdentifiers.isEmpty()) {
-            double confidence = 0.92 + 0.05 * Math.min(1.0, combined * 2);
+            double confidence = 0.92 + 0.05 * Math.min(1.0, Math.max(subjectJaccard, bodyJaccard) * 2);
             reasons.add("Shared business identifier(s): " + String.join(", ", sharedIdentifiers));
-            if (combined > 0) {
-                reasons.add("Similarity %.2f".formatted(combined));
-            }
+            reasons.add("Subject similarity %.2f, body similarity %.2f".formatted(subjectJaccard, bodyJaccard));
             return new CorrelationResult(CorrelationMatchType.SAME_BUSINESS_ISSUE, confidence, candidate.getId(), List.copyOf(reasons));
         }
 
-        if (combined >= properties.getHighConfidenceThreshold()) {
-            reasons.add("High subject/body similarity (%.2f)".formatted(combined));
-            return new CorrelationResult(CorrelationMatchType.SAME_BUSINESS_ISSUE, combined, candidate.getId(), List.copyOf(reasons));
+        Set<String> meaningfulSharedBodyTokens = intersection(newBodyTokens, candidateBodyTokens).stream()
+                .filter(token -> !GENERIC_WORDS.contains(token))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        boolean subjectMeetsHigh = subjectJaccard >= properties.getHighConfidenceThreshold();
+        boolean subjectMeetsMedium = subjectJaccard >= properties.getMediumConfidenceThreshold();
+        boolean bodyMeetsMedium = bodyJaccard >= properties.getMediumConfidenceThreshold();
+        boolean bodyMeetsHighWithSubstance = bodyJaccard >= properties.getHighConfidenceThreshold()
+                && meaningfulSharedBodyTokens.size() >= MIN_MEANINGFUL_SHARED_TOKENS;
+
+        // HIGH requires subject AND body to independently show meaningful agreement - one side
+        // clearing the high bar, corroborated by the other clearing at least the medium bar. A
+        // high score on only ONE side (e.g. an identical/reused subject line on an otherwise
+        // unrelated email) is exactly the false-positive pattern this guards against.
+        if (bodyMeetsHighWithSubstance && subjectMeetsMedium) {
+            reasons.add("High body similarity (%.2f) corroborated by subject similarity (%.2f)".formatted(bodyJaccard, subjectJaccard));
+            return new CorrelationResult(CorrelationMatchType.SAME_BUSINESS_ISSUE, bodyJaccard, candidate.getId(), List.copyOf(reasons));
+        }
+        if (subjectMeetsHigh && bodyMeetsMedium && !meaningfulSharedBodyTokens.isEmpty()) {
+            reasons.add("High subject similarity (%.2f) corroborated by body similarity (%.2f)".formatted(subjectJaccard, bodyJaccard));
+            return new CorrelationResult(CorrelationMatchType.SAME_BUSINESS_ISSUE, subjectJaccard, candidate.getId(), List.copyOf(reasons));
         }
 
-        Set<String> sharedTokens = intersection(newTokens, candidateTokens);
-        List<String> sharedSignals = sharedTokens.stream().filter(EmailContentNormalizer::isStrongSignal).toList();
-        if (!sharedSignals.isEmpty() && combined >= STRONG_SIGNAL_MIN_SIMILARITY) {
-            double confidence = 0.86 + 0.04 * Math.min(1.0, (combined - STRONG_SIGNAL_MIN_SIMILARITY) / STRONG_SIGNAL_MIN_SIMILARITY);
-            reasons.add("Shared failure signal (" + String.join(", ", sharedSignals) + ") with similarity %.2f".formatted(combined));
-            return new CorrelationResult(CorrelationMatchType.SAME_BUSINESS_ISSUE, confidence, candidate.getId(), List.copyOf(reasons));
-        }
-
-        if (combined >= properties.getMediumConfidenceThreshold()) {
-            reasons.add("Moderate subject/body similarity (%.2f)".formatted(combined));
-            return new CorrelationResult(CorrelationMatchType.POSSIBLE_DUPLICATE, combined, candidate.getId(), List.copyOf(reasons));
+        if (bodyMeetsMedium || subjectMeetsMedium) {
+            reasons.add("Moderate similarity - subject %.2f, body %.2f".formatted(subjectJaccard, bodyJaccard));
+            double confidence = Math.max(subjectJaccard, bodyJaccard);
+            return new CorrelationResult(CorrelationMatchType.POSSIBLE_DUPLICATE, confidence, candidate.getId(), List.copyOf(reasons));
         }
 
         return null;

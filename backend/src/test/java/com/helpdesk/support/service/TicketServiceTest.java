@@ -2,7 +2,9 @@ package com.helpdesk.support.service;
 
 import com.helpdesk.support.dto.request.AssignTicketRequest;
 import com.helpdesk.support.dto.request.CreateTicketRequest;
+import com.helpdesk.support.dto.request.UpdateReadStatusRequest;
 import com.helpdesk.support.dto.request.UpdateTicketRequest;
+import com.helpdesk.support.dto.response.CommentResponse;
 import com.helpdesk.support.entity.Ticket;
 import com.helpdesk.support.entity.TicketComment;
 import com.helpdesk.support.entity.TicketHistory;
@@ -15,7 +17,11 @@ import com.helpdesk.support.entity.enums.Role;
 import com.helpdesk.support.entity.enums.TicketPriority;
 import com.helpdesk.support.entity.enums.TicketStatus;
 import com.helpdesk.support.repository.EmailLogRepository;
+import com.helpdesk.support.repository.NotificationRepository;
+import com.helpdesk.support.repository.ProcessedInboundEmailRepository;
+import com.helpdesk.support.repository.TicketAttachmentRepository;
 import com.helpdesk.support.repository.TicketCommentRepository;
+import com.helpdesk.support.repository.TicketCorrelationLogRepository;
 import com.helpdesk.support.repository.TicketHistoryRepository;
 import com.helpdesk.support.repository.TicketReporterRepository;
 import com.helpdesk.support.repository.TicketRepository;
@@ -64,10 +70,16 @@ class TicketServiceTest {
     private final NotificationService notificationService = mock(NotificationService.class);
     private final NotificationSettingsService notificationSettingsService = mock(NotificationSettingsService.class);
     private final TicketReporterRepository ticketReporterRepository = mock(TicketReporterRepository.class);
+    private final TicketAttachmentRepository ticketAttachmentRepository = mock(TicketAttachmentRepository.class);
+    private final ProcessedInboundEmailRepository processedInboundEmailRepository = mock(ProcessedInboundEmailRepository.class);
+    private final NotificationRepository notificationRepository = mock(NotificationRepository.class);
+    private final TicketCorrelationLogRepository ticketCorrelationLogRepository = mock(TicketCorrelationLogRepository.class);
 
     private final TicketService service = new TicketService(ticketRepository, userRepository, userService,
             ticketHistoryRepository, ticketCommentRepository, emailLogRepository, eventPublisher,
-            assignmentService, notificationService, notificationSettingsService, ticketReporterRepository);
+            assignmentService, notificationService, notificationSettingsService, ticketReporterRepository,
+            ticketAttachmentRepository, processedInboundEmailRepository, notificationRepository,
+            ticketCorrelationLogRepository);
 
     /** All notification toggles default enabled - see NotificationSettingsSeeder for why. */
     @BeforeEach
@@ -307,6 +319,113 @@ class TicketServiceTest {
         verify(ticketReporterRepository, never()).existsByTicketIdAndReporterId(any(), any());
         verify(ticketReporterRepository, never()).save(any());
         verify(eventPublisher, never()).publishEvent(any(TicketNotificationEvent.class));
+    }
+
+    @Test
+    void recordInboundEmailMessage_withSenderDisplayName_overridesAuthorNameInResponse() {
+        // Simulates the LinkedIn bug: `customer` is a shared placeholder User whose OWN name
+        // belongs to a different, earlier LinkedIn sender - but THIS message's real sender name
+        // was extracted from its own email header and must win in the response.
+        Ticket existingTicket = ticket(60L, "TKT-000060", TicketStatus.OPEN, null);
+        User sharedLinkedInUser = agent(80L, "messaging-digest-noreply@linkedin.com", true);
+        sharedLinkedInUser.setName("Narmadha . via LinkedIn");
+        when(ticketRepository.findById(60L)).thenReturn(Optional.of(existingTicket));
+        when(ticketCommentRepository.save(any(TicketComment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CommentResponse response = service.recordInboundEmailMessage(60L, sharedLinkedInUser,
+                "Karthik Kumar\n\nView message: ...", "li-msg-2", "li-thread-1", "Karthik Kumar via LinkedIn");
+
+        assertThat(response.author().name()).isEqualTo("Karthik Kumar via LinkedIn");
+        assertThat(response.author().id()).isEqualTo(80L);
+        assertThat(response.author().email()).isEqualTo("messaging-digest-noreply@linkedin.com");
+    }
+
+    @Test
+    void recordInboundEmailMessage_withoutSenderDisplayName_fallsBackToAuthorName() {
+        // The pre-existing (5-arg) overload, used by every normal-sender call site - must behave
+        // exactly as it did before senderDisplayName existed.
+        Ticket existingTicket = ticket(61L, "TKT-000061", TicketStatus.OPEN, null);
+        User normalCustomer = agent(81L, "cust@example.com", true);
+        normalCustomer.setName("Regular Customer");
+        when(ticketRepository.findById(61L)).thenReturn(Optional.of(existingTicket));
+        when(ticketCommentRepository.save(any(TicketComment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CommentResponse response = service.recordInboundEmailMessage(61L, normalCustomer,
+                "Still broken", "graph-5", "conv-123");
+
+        assertThat(response.author().name()).isEqualTo("Regular Customer");
+    }
+
+    @Test
+    void twoSendersSharingOneUserRow_eachMessageStillShowsItsOwnSender() {
+        // The core LinkedIn fix, end to end: two different real people whose emails share one
+        // generic sender address necessarily resolve to the same User row (no fake email is
+        // invented for either), but each of their own messages must still display correctly -
+        // never the other person's name.
+        Ticket existingTicket = ticket(62L, "TKT-000062", TicketStatus.OPEN, null);
+        User sharedLinkedInUser = agent(82L, "messaging-digest-noreply@linkedin.com", true);
+        sharedLinkedInUser.setName("Narmadha . via LinkedIn");
+        when(ticketRepository.findById(62L)).thenReturn(Optional.of(existingTicket));
+        when(ticketCommentRepository.save(any(TicketComment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CommentResponse personAMessage = service.recordInboundEmailMessage(62L, sharedLinkedInUser,
+                "Narmadha message body", "li-a", "li-thread", "Narmadha . via LinkedIn");
+        CommentResponse personBMessage = service.recordInboundEmailMessage(62L, sharedLinkedInUser,
+                "Karthik message body", "li-b", "li-thread", "Karthik Kumar via LinkedIn");
+
+        assertThat(personAMessage.author().name()).isEqualTo("Narmadha . via LinkedIn");
+        assertThat(personBMessage.author().name()).isEqualTo("Karthik Kumar via LinkedIn");
+        assertThat(personAMessage.author().id()).isEqualTo(personBMessage.author().id());
+    }
+
+    @Test
+    void linkAdditionalReporter_withSenderDisplayName_storesItOnTheLinkedComment() {
+        Ticket existingTicket = ticket(63L, "TKT-000063", TicketStatus.OPEN, null);
+        User reporter = agent(83L, "messaging-digest-noreply@linkedin.com", true);
+        reporter.setName("Narmadha . via LinkedIn");
+        when(ticketRepository.findById(63L)).thenReturn(Optional.of(existingTicket));
+        when(ticketReporterRepository.existsByTicketIdAndReporterId(63L, 83L)).thenReturn(true);
+        when(ticketCommentRepository.save(any(TicketComment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.linkAdditionalReporter(63L, reporter, "Karthik's message body", "li-c", "li-thread-2",
+                "Karthik Kumar via LinkedIn");
+
+        ArgumentCaptor<TicketComment> commentCaptor = ArgumentCaptor.forClass(TicketComment.class);
+        verify(ticketCommentRepository).save(commentCaptor.capture());
+        assertThat(commentCaptor.getValue().getSenderDisplayName()).isEqualTo("Karthik Kumar via LinkedIn");
+        assertThat(commentCaptor.getValue().getAuthor()).isSameAs(reporter);
+    }
+
+    @Test
+    void updateReadStatus_marksTicketReadOrUnreadWithoutTouchingHistory() {
+        Ticket existingTicket = ticket(90L, "TKT-000090", TicketStatus.OPEN, null);
+        when(ticketRepository.findById(90L)).thenReturn(Optional.of(existingTicket));
+        when(ticketRepository.saveAndFlush(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var response = service.updateReadStatus(90L, new UpdateReadStatusRequest(true));
+
+        assertThat(response.isRead()).isTrue();
+        assertThat(existingTicket.isRead()).isTrue();
+        verify(ticketHistoryRepository, never()).save(any());
+    }
+
+    @Test
+    void deleteTicket_removesDependentRowsInOrderBeforeDeletingTheTicketItself() {
+        Ticket existingTicket = ticket(91L, "TKT-000091", TicketStatus.OPEN, null);
+        when(ticketRepository.findById(91L)).thenReturn(Optional.of(existingTicket));
+
+        service.deleteTicket(91L);
+
+        verify(ticketRepository).clearPossibleDuplicateReferencesTo(91L);
+        verify(ticketCorrelationLogRepository).deleteByMatchedTicketId(91L);
+        verify(processedInboundEmailRepository).deleteByTicketId(91L);
+        verify(notificationRepository).deleteByTicketId(91L);
+        verify(ticketReporterRepository).deleteByTicketId(91L);
+        verify(emailLogRepository).deleteByTicketId(91L);
+        verify(ticketAttachmentRepository).deleteByTicketId(91L);
+        verify(ticketHistoryRepository).deleteByTicketId(91L);
+        verify(ticketCommentRepository).deleteByTicketId(91L);
+        verify(ticketRepository).delete(existingTicket);
     }
 
     private Ticket ticket(Long id, String ticketNumber, TicketStatus status, User assignedAgent) {

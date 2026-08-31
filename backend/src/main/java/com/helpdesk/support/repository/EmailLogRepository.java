@@ -8,4 +8,6 @@ import java.util.List;
 public interface EmailLogRepository extends JpaRepository<EmailLog, Long> {
 
     List<EmailLog> findByTicketIdOrderByCreatedAtDesc(Long ticketId);
+
+    void deleteByTicketId(Long ticketId);
 }

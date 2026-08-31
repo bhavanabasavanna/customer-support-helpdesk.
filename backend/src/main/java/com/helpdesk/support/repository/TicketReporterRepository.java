@@ -10,4 +10,6 @@ public interface TicketReporterRepository extends JpaRepository<TicketReporter, 
     boolean existsByTicketIdAndReporterId(Long ticketId, Long reporterId);
 
     List<TicketReporter> findByTicketIdOrderByReportedAtAsc(Long ticketId);
+
+    void deleteByTicketId(Long ticketId);
 }

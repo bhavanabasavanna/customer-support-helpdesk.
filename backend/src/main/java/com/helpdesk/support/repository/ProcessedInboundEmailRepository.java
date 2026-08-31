@@ -8,4 +8,6 @@ public interface ProcessedInboundEmailRepository extends JpaRepository<Processed
     boolean existsByInternetMessageId(String internetMessageId);
 
     boolean existsByProviderMessageId(String providerMessageId);
+
+    void deleteByTicketId(Long ticketId);
 }
