@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --radius-card: 1rem;
+  --shadow-card: 0 1px 2px 0 rgb(17 17 17 / 0.06), 0 1px 3px 0 rgb(17 17 17 / 0.08);
+  --shadow-card-hover: 0 8px 20px -4px rgb(17 17 17 / 0.12), 0 2px 8px -2px rgb(17 17 17 / 0.08);
+  --shadow-popover: 0 12px 28px -4px rgb(17 17 17 / 0.16), 0 4px 12px -2px rgb(17 17 17 / 0.1);
+
+  /* Arthaveda.AI official brand palette - the only colours approved for general (non-semantic)
+     UI. Do not introduce additional brand hues; the linear-gradient brand mark is reserved for
+     logo/marketing use only and must never back a page, card, button, banner or glow (see the
+     brand guideline) - this app uses solid colours exclusively. */
+  --av-primary-blue: #0052cc;
+  --av-deep-blue: #003a99;
+  --av-interactive-blue: #1a73e8;
+  --av-light-blue: #5b9bff;
+  --av-blue-tint: #eef3fc;
+  --av-near-black: #111111;
+  --av-slate: #4a5568;
+  --av-white: #ffffff;
+
+  /* Surface/text tokens, all derived from the brand palette above. */
+  --bg-main: var(--av-white);
+  --bg-sidebar: var(--av-deep-blue);
+  --bg-header: var(--av-white);
+  --bg-card: var(--av-white);
+  --bg-card-hover: var(--av-blue-tint);
+  --bg-section: var(--av-blue-tint);
+  --border-card: rgba(74, 85, 104, 0.14);
+  --border-card-strong: rgba(74, 85, 104, 0.26);
+  --text-primary: var(--av-near-black);
+  --text-secondary: var(--av-slate);
+  --text-muted: rgba(74, 85, 104, 0.75);
+
+  /* The sidebar is the one surface that stays on brand Deep Blue while the rest of the app is
+     light (see the brand guideline's "Sidebar: #003A99 / Sidebar text: #FFFFFF") - it needs its
+     own light-on-dark text/border/hover tokens rather than the app-wide (dark-on-light) ones. */
+  --sidebar-text: var(--av-white);
+  --sidebar-text-muted: rgba(255, 255, 255, 0.7);
+  --sidebar-border: rgba(255, 255, 255, 0.14);
+  --sidebar-hover-bg: rgba(255, 255, 255, 0.08);
+  --sidebar-active-bg: var(--av-primary-blue);
+
+  /* Brand accent roles. NOTE: every component in this codebase already references the utility
+     classes bg-brand-purple / text-brand-violet / bg-brand-cyan / bg-brand-gray etc (built by
+     Tailwind from the --color-brand-* tokens below) - renaming those classes across ~40 files
+     would be a large, purely-mechanical, non-visual change with real regression risk. Instead
+     only WHAT each token resolves to changed, from the old dark-theme purple/violet/cyan palette
+     to the Arthaveda blue family - the class names are legacy identifiers, not brand colours.
+     Mapping used: purple->Primary Blue (main brand action colour), violet->Interactive Blue
+     (links/secondary accent), cyan->Light Blue (a lighter differentiator, e.g. the OPEN ticket
+     state). amber/green/red stay genuine functional semantics (warning/blocked, success,
+     error/critical) - the one narrow exception the brand guideline itself allows - and gray is
+     brand Slate used as a muted/neutral tint. */
+  --accent-purple: var(--av-primary-blue);
+  --accent-violet: var(--av-interactive-blue);
+  --accent-cyan: var(--av-light-blue);
+  --accent-gray: var(--av-slate);
+  --accent-amber: #d97706;
+  --accent-green: #16a34a;
+  --accent-red: #dc2626;
+
+  --color-brand-purple: var(--accent-purple);
+  --color-brand-violet: var(--accent-violet);
+  --color-brand-cyan: var(--accent-cyan);
+  --color-brand-amber: var(--accent-amber);
+  --color-brand-gray: var(--accent-gray);
+  --color-brand-green: var(--accent-green);
+  --color-brand-red: var(--accent-red);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+:root {
+  /* Global stacking scale. Anything that must float above normal page content picks one of
+     these instead of an arbitrary number - see Header.tsx for why the header specifically
+     needs an EXPLICIT (non-auto) level: it creates its own stacking context, and any later
+     sibling card that also creates one would otherwise tie with it and win on DOM order,
+     painting over the header - including its dropdowns - despite them having a "high" z-index
+     of their own, because that z-index is trapped inside the header's own stacking context and
+     never gets compared against the later card directly. */
+  --z-content: 1;
+  --z-header: 100;
+  --z-dropdown: 1000;
+  --z-modal: 2000;
+  --z-toast: 3000;
+}
+
+html {
+  /* The app is a light enterprise SaaS UI - tells the browser to render native controls (select
+     dropdowns, date pickers, scrollbars) with light chrome to match. */
+  color-scheme: light;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  scrollbar-color: rgba(0, 82, 204, 0.25) transparent;
+  scrollbar-width: thin;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-purple);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

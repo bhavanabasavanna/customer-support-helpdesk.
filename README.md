@@ -21,19 +21,33 @@ Being built incrementally, phase by phase. See `docs/` for phase notes as they'r
 
 ## Backend: environment variables
 
-The backend reads DB configuration from environment variables (see `.env.example` for the
-full list). Spring Boot does **not** load `.env` files automatically, so set these as real
-environment variables in your shell before running the app.
+The backend reads all configuration (database, JWT signing, mail provider, attachment storage)
+from environment variables — see `.env.example` for the full list with comments. **Spring Boot
+does not load `.env` files automatically** — there is no dependency or code in this project that
+does that either. Two ways to get these into your shell before running the app:
 
-PowerShell (current session only):
+**Option A — `.env` file + loader script (recommended for local dev):**
 
 ```powershell
-$env:DB_HOST = "localhost"
-$env:DB_PORT = "5432"
-$env:DB_NAME = "customer_support_db"
+Copy-Item .env.example .env    # first time only
+notepad .env                   # fill in your real values - this file is gitignored, never committed
+. .\scripts\load-env.ps1       # loads .env into THIS session's environment variables
+```
+
+`scripts/load-env.ps1` only ever prints variable *names* as it loads them, never their values,
+so secrets never end up in your terminal history.
+
+**Option B — set variables directly, one session at a time:**
+
+```powershell
 $env:DB_USERNAME = "your_db_user"
 $env:DB_PASSWORD = "your_db_password"
+$env:JWT_SECRET = "your-generated-secret"
+# ...and so on for whichever variables you need this session.
 ```
+
+Either way, the variables only last for the current PowerShell session (or until you close the
+window) — there's nothing persistent to "turn off" afterward.
 
 ## Running the backend
 
